@@ -1,147 +1,104 @@
 version: 3
 
-includes:
-  tests: ./tests
-  builder: ./variants/builder
-  variants: ./variants
-
-env:
+vars:
   IMAGE: martkcz/php-alpine
-  LATEST_VERSION: 8.5
   PHP_VERSIONS: [ 8.5 ]
+  # Dockerfile targets: the cli image is tagged <php version>, the others <php version>-<target>
+  TARGETS: [ cli, roadrunner ]
 
 tasks:
-  test:
-    desc: 'Run all tests for all variants'
-    cmds:
-      - for:
-          var: PHP_VERSIONS
-          as: ITEM
-        task: _test
-        vars:
-          PHP_VERSION: '{{.ITEM}}'
-  _test:
-    desc: 'Run tests of all variants for specific PHP version'
-    internal: true
-    requires:
-      vars: [ PHP_VERSION ]
-    cmds:
-      - for: [
-          '',
-          '-roadrunner',
-#          '-franken'
-        ]
-        task: tests:run
-        vars:
-          IMAGE: '{{.IMAGE}}'
-          PHP_VERSION: '{{.PHP_VERSION}}'
-          TAG: '{{.ITEM}}'
   build:
-    desc: 'Build all variants and push to Docker Hub'
+    desc: 'Build all images'
     cmds:
-      - for:
-          var: PHP_VERSIONS
-          as: ITEM
-        task: _build
+      - task: _for-each-image
         vars:
-          PHP_VERSION: '{{.ITEM}}'
-  build-variants:
-    desc: 'Build only variant images (without builder) for all PHP versions'
+          TASK: _build
+  test:
+    desc: 'Test all images'
     cmds:
-      - for:
-          var: PHP_VERSIONS
-          as: ITEM
-        task: _build-variants
+      - task: _for-each-image
         vars:
-          PHP_VERSION: '{{.ITEM}}'
+          TASK: _test
   push:
-    desc: 'Push all variants to Docker Hub'
+    desc: 'Push all images to Docker Hub'
     cmds:
-      - for:
-          var: PHP_VERSIONS
-          as: ITEM
-        task: _push
+      - task: _for-each-image
         vars:
-          PHP_VERSION: '{{.ITEM}}'
-  _build:
-    desc: 'Build image for specific PHP version'
-    internal: true
-    requires:
-      vars: [ PHP_VERSION ]
+          TASK: _push
+  release:
+    desc: 'Build, test and push all images, then update versions.md'
     cmds:
-      - task: builder:build
-        vars:
-          PHP_VERSION: '{{ .PHP_VERSION }}'
-          IMAGE: '{{ .IMAGE }}'
-      - task: variants:build-roadrunner
-        vars:
-          PHP_VERSION: '{{ .PHP_VERSION }}'
-          IMAGE: '{{ .IMAGE }}'
-      - task: variants:build
-        vars:
-          PHP_VERSION: '{{ .PHP_VERSION }}'
-          IMAGE: '{{ .IMAGE }}'
-  _build-variants:
-    desc: 'Build variant images (without builder) for specific PHP version'
-    internal: true
-    requires:
-      vars: [ PHP_VERSION ]
-    cmds:
-      - task: variants:build-roadrunner
-        vars:
-          PHP_VERSION: '{{ .PHP_VERSION }}'
-          IMAGE: '{{ .IMAGE }}'
-      - task: variants:build
-        vars:
-          PHP_VERSION: '{{ .PHP_VERSION }}'
-          IMAGE: '{{ .IMAGE }}'
-#      - task: variants:build-franken
-#        vars:
-#          PHP_VERSION: '{{ .PHP_VERSION }}'
-#          IMAGE: '{{ .IMAGE }}'
-  _push:
-    desc: 'Push image for specific PHP version'
-    internal: true
-    requires:
-      vars: [ PHP_VERSION ]
-    cmds:
-      - task: variants:push-roadrunner
-        vars:
-          PHP_VERSION: '{{ .PHP_VERSION }}'
-          IMAGE: '{{ .IMAGE }}'
-      - task: variants:push
-        vars:
-          PHP_VERSION: '{{ .PHP_VERSION }}'
-          IMAGE: '{{ .IMAGE }}'
-  php-version:
-    desc: 'Print PHP version of the current image'
-    cmds:
-      - docker run --rm "{{ .IMAGE }}:{{ .LATEST_VERSION }}-builder" php -v
+      - task: build
+      - task: test
+      - task: push
+      - task: versions
   versions:
-    desc: 'Write all extension versions of each PHP variant to versions.md'
+    desc: 'Write the extension versions of each PHP version to versions.md'
     cmds:
       - echo '# Extension versions' > versions.md
       - for:
           var: PHP_VERSIONS
-          as: ITEM
+          as: PHP_VERSION
         task: _versions
         vars:
-          PHP_VERSION: '{{.ITEM}}'
+          PHP_VERSION: '{{.PHP_VERSION}}'
+  php-version:
+    desc: 'Print the PHP version of each image'
+    cmds:
+      - for:
+          var: PHP_VERSIONS
+          as: PHP_VERSION
+        cmd: docker run --rm "{{.IMAGE}}:{{.PHP_VERSION}}" php -v
+  benchmark:
+    desc: 'Run the benchmark on each PHP version'
+    cmds:
+      - for:
+          var: PHP_VERSIONS
+          as: PHP_VERSION
+        cmd: sh tests/benchmark.sh "{{.IMAGE}}:{{.PHP_VERSION}}"
+  _for-each-image:
+    internal: true
+    requires:
+      vars: [ TASK ]
+    cmds:
+      - for:
+          matrix:
+            PHP_VERSION:
+              ref: .PHP_VERSIONS
+            TARGET:
+              ref: .TARGETS
+        task: '{{.TASK}}'
+        vars:
+          PHP_VERSION: '{{.ITEM.PHP_VERSION}}'
+          TARGET: '{{.ITEM.TARGET}}'
+          TAG: '{{.ITEM.PHP_VERSION}}{{if ne .ITEM.TARGET "cli"}}-{{.ITEM.TARGET}}{{end}}'
+  _build:
+    internal: true
+    requires:
+      vars: [ PHP_VERSION, TARGET, TAG ]
+    cmds:
+      - docker build --pull --target {{.TARGET}} --build-arg php_version={{.PHP_VERSION}} -t "{{.IMAGE}}:{{.TAG}}" .
+  _test:
+    internal: true
+    requires:
+      vars: [ TARGET, TAG ]
+    cmds:
+      - sh tests/tests.sh "{{.IMAGE}}:{{.TAG}}"
+      - cmd: docker run --rm "{{.IMAGE}}:{{.TAG}}" rr --version
+        if: '[ "{{.TARGET}}" = "roadrunner" ]'
+  _push:
+    internal: true
+    requires:
+      vars: [ TAG ]
+    cmds:
+      - docker push "{{.IMAGE}}:{{.TAG}}"
   _versions:
     internal: true
     requires:
       vars: [ PHP_VERSION ]
     cmds:
-      - echo '' >> versions.md
-      - echo '## PHP {{ .PHP_VERSION }}' >> versions.md
-      - echo '' >> versions.md
-      - echo '| Extension | Version |' >> versions.md
-      - echo '| --- | --- |' >> versions.md
-      - docker run --rm "{{ .IMAGE }}:{{ .PHP_VERSION }}" php -r 'foreach (get_loaded_extensions() as $ext) { echo "| " . $ext . " | " . phpversion($ext) . " |" . PHP_EOL; }' >> versions.md
-  default:
-    cmds:
-      - task: builder:build
-      - task: variants:build-roadrunner
-      - task: variants:build
-      - task: variants:push-roadrunner
-      - task: variants:push
+      - |
+        {
+          printf '\n## PHP %s\n\n| Extension | Version |\n| --- | --- |\n' '{{.PHP_VERSION}}'
+          docker run --rm "{{.IMAGE}}:{{.PHP_VERSION}}" php -r 'foreach (get_loaded_extensions() as $extension) { printf("| %s | %s |\n", $extension, phpversion($extension)); }'
+        } >> versions.md

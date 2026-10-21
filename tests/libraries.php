@@ -19,6 +19,9 @@ $set->add('foo');
 
 assert($set->contains('foo') === true);
 
+// ds 2.0 removed Ds\Hashable, which the projects built on the image implement
+assert(interface_exists(Ds\Hashable::class) === true);
+
 // test brotli extension
 $compressed = brotli_compress('foo');
 $uncompressed = brotli_uncompress($compressed);
@@ -118,6 +121,23 @@ $imagick->resizeImage(10, 10, Imagick::FILTER_LANCZOS, 1);
 assert($imagick->getImageWidth() === 10);
 assert($imagick->getImageHeight() === 10);
 
+$imagickFormats = Imagick::queryFormats();
+
+foreach (['GIF', 'JPEG', 'PNG', 'WEBP'] as $format) {
+	assert(in_array($format, $imagickFormats, true), sprintf('Imagick does not support %s', $format));
+}
+
+$imagick->setImageFormat('webp');
+$webp = new Imagick();
+$webp->readImageBlob($imagick->getImageBlob());
+
+assert($webp->getImageFormat() === 'WEBP');
+
+// test redis serializers and compressions
+assert(defined('Redis::SERIALIZER_IGBINARY') === true);
+assert(defined('Redis::COMPRESSION_ZSTD') === true);
+assert(defined('Redis::COMPRESSION_LZ4') === true);
+
 // test pcntl
 $fn = static fn () => true;
 
@@ -142,11 +162,25 @@ $extensions = [
 	'intl',
 	'gd',
 	'pcntl',
+	'pdo_mysql',
+	'redis',
+	'sockets',
+	'sodium',
+	'xdebug',
+	'zip',
 	'zlib',
+	'Zend OPcache',
 ];
 
 foreach ($extensions as $extension) {
 	assert(extension_loaded($extension) === true, "Extension $extension is not loaded");
+}
+
+// extensions built from their GitHub sources must report their real version, not a placeholder (Composer reads it)
+foreach (['brotli', 'ds', 'igbinary', 'imagick', 'redis', 'xdebug'] as $extension) {
+	$version = (string) phpversion($extension);
+
+	assert(preg_match('~^\d+\.\d+\.\d+~', $version) === 1, sprintf('Extension %s reports version "%s"', $extension, $version));
 }
 
 // test opcache is enabled
@@ -154,10 +188,3 @@ assert(function_exists('opcache_get_status') === true);
 $status = opcache_get_status();
 assert(is_array($status), 'Opcache status is not an array');
 assert($status['opcache_enabled'] === true, 'Opcache is not enabled');
-
-// test uuid
-//$uuid = uuid_create();
-//assert(strlen($uuid) === 36);
-//assert(count(explode('-', $uuid)) === 5);
-//assert(strlen(uuid_parse($uuid)) === 16);
-//assert($uuid === uuid_unparse(uuid_parse($uuid)));
