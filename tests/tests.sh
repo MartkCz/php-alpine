@@ -23,3 +23,4 @@ fi
 docker run --rm -v "$DIRNAME:/mnt" -w /mnt "$IMAGE" php libraries.php
 docker run --rm -v "$DIRNAME:/mnt" -w /mnt "$IMAGE" sh -c 'setup-production && php production.php'
 docker run --rm "$IMAGE" composer --version
+docker run --rm "$IMAGE" task --version

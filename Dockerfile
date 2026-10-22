@@ -1,10 +1,33 @@
 # syntax=docker/dockerfile:1
 
 ARG php_version=8.5
-ARG alpine_version=3.23
+ARG alpine_version=3.24
 ARG roadrunner_version=2025.1.15
+ARG go_task_version=3.54.0
 
 FROM ghcr.io/roadrunner-server/roadrunner:${roadrunner_version} AS roadrunner-binary
+
+# go-task without the S3 and GCS getters of go-getter (used for remote Taskfiles), which link the AWS and Google Cloud SDKs
+# and make the binary almost three times larger
+FROM golang:1.26-alpine AS go-task-binary
+
+ARG go_task_version
+
+RUN set -eux; \
+    mkdir /src; \
+    cd /src; \
+    wget -qO- "https://github.com/go-task/task/archive/refs/tags/v${go_task_version}.tar.gz" | tar -xz --strip-components=1; \
+    go mod download github.com/hashicorp/go-getter; \
+    cp -r "$(go list -m -f '{{.Dir}}' github.com/hashicorp/go-getter)" /go-getter; \
+    chmod -R u+w /go-getter; \
+    rm /go-getter/get_s3.go /go-getter/get_gcs.go; \
+    sed -i -e '/"gcs": *new(GCSGetter),/d' -e '/"s3": *new(S3Getter),/d' /go-getter/get.go; \
+    go mod edit -replace github.com/hashicorp/go-getter=/go-getter; \
+    CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o /usr/local/bin/task ./cmd/task; \
+    if go version -m /usr/local/bin/task | grep -E 'aws-sdk-go|cloud.google.com'; then \
+        echo 'go-task still links the AWS or Google Cloud SDK'; \
+        exit 1; \
+    fi
 
 # Compiles the extensions on top of the official image; the final image takes only PHP from /usr/local
 FROM php:${php_version}-cli-alpine${alpine_version} AS build
@@ -72,17 +95,18 @@ ENV DOCKER_CONTAINER="1"
 
 # icu-data-full: all ICU locales and transliterators (Alpine ships only English by default)
 # imagemagick: Imagick coders and configuration
-# go-task, patch: tools for the projects built on the image
+# patch: tool for the projects built on the image
 RUN --mount=type=bind,from=build,source=/php-runtime-deps,target=/tmp/php-runtime-deps \
     set -eux; \
     apk add --no-cache --virtual .php-rundeps $(cat /tmp/php-runtime-deps); \
-    apk add --no-cache icu-data-full imagemagick go-task patch; \
+    apk add --no-cache icu-data-full imagemagick patch; \
     mkdir /startup
 
 COPY --from=build /usr/local/bin/php /usr/local/bin/php
 COPY --from=build /usr/local/lib/php /usr/local/lib/php
 COPY --from=build /usr/local/etc/php /usr/local/etc/php
 COPY --from=composer/composer:2-bin /composer /usr/bin/composer
+COPY --from=go-task-binary /usr/local/bin/task /usr/local/bin/task
 
 COPY source/bin/ /usr/local/bin/
 COPY source/10_enable-opcache.ini "$PHP_CUSTOM_INI_DIR/"

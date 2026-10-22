@@ -42,4 +42,5 @@ task benchmark     # run the benchmark on each PHP version
 Images are every combination of `PHP_VERSIONS` and `TARGETS` (Dockerfile targets) in [Taskfile.dist.yml](Taskfile.dist.yml);
 a new PHP version or image variant is added there. `IMAGE` can be overridden to build and test under another name, e.g. `task build test IMAGE=php-alpine-local`.
 
-Build arguments: `php_version`, `alpine_version` and `roadrunner_version`.
+Build arguments: `php_version`, `alpine_version`, `roadrunner_version` and `go_task_version`.
+go-task is built from source without the S3 and GCS support of remote Taskfiles, which would link the AWS and Google Cloud SDKs.
