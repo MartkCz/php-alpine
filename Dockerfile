@@ -2,6 +2,8 @@
 
 ARG php_version=8.5
 ARG alpine_version=3.24
+# bulios/stocks answers a request with Worker::stop() and relies on RoadRunner handing it to another worker
+# (lib/Runtime/RoadRunnerRuntimeRunner.php), verified on 2025.1.15: check it again before raising this version.
 ARG roadrunner_version=2025.1.15
 ARG go_task_version=3.54.0
 
