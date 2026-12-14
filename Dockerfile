@@ -4,8 +4,8 @@ ARG php_version=8.5
 ARG alpine_version=3.24
 # bulios/stocks answers a request with Worker::stop() and relies on RoadRunner handing it to another worker
 # (lib/Runtime/RoadRunnerRuntimeRunner.php), verified on 2025.1.15: check it again before raising this version.
-ARG roadrunner_version=2025.1.15
-ARG go_task_version=3.54.0
+ARG roadrunner_version=3.4.0
+ARG go_task_version=3.55.0
 
 FROM ghcr.io/roadrunner-server/roadrunner:${roadrunner_version} AS roadrunner-binary
 
@@ -95,11 +95,13 @@ ENV BUILD_HOME="/app"
 ENV BUILD_STARTUP="/startup"
 ENV DOCKER_CONTAINER="1"
 
+# apk upgrade: the packages of the Alpine image itself (libssl3, busybox) get fixes between its point releases
 # icu-data-full: all ICU locales and transliterators (Alpine ships only English by default)
 # imagemagick: Imagick coders and configuration
 # patch: tool for the projects built on the image
 RUN --mount=type=bind,from=build,source=/php-runtime-deps,target=/tmp/php-runtime-deps \
     set -eux; \
+    apk upgrade --no-cache; \
     apk add --no-cache --virtual .php-rundeps $(cat /tmp/php-runtime-deps); \
     apk add --no-cache icu-data-full imagemagick patch; \
     mkdir /startup
